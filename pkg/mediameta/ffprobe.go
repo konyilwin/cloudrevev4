@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver"
@@ -70,6 +71,20 @@ const (
 	StreamMediaChapterName   = "name"
 	StreamMetaTitle          = "title"
 	StreamMetaDescription    = "description"
+	StreamMetaShow           = "show"
+	StreamMetaSeason         = "season"
+	StreamMetaEpisode        = "episode"
+	StreamMetaEpisodeID      = "episode_id"
+)
+
+// Container tags describing a TV series. Tag names differ between containers
+// and muxers (e.g. MP4 exposes "episode_sort", Matroska tags are often upper
+// case), so each field accepts several aliases, matched case-insensitively.
+var (
+	showTagNames      = []string{"show", "tvshow", "series"}
+	seasonTagNames    = []string{"season_number", "season"}
+	episodeTagNames   = []string{"episode_sort", "episode_number", "episode"}
+	episodeIDTagNames = []string{"episode_id"}
 )
 
 func newFFProbeExtractor(settings setting.Provider, l logging.Logger) *ffprobeExtractor {
@@ -242,9 +257,48 @@ func ProbeMetaTransform(meta *FFProbeMeta) []driver.MediaMeta {
 		})
 	}
 
+	for _, field := range []struct {
+		key   string
+		names []string
+	}{
+		{StreamMetaShow, showTagNames},
+		{StreamMetaSeason, seasonTagNames},
+		{StreamMetaEpisode, episodeTagNames},
+		{StreamMetaEpisodeID, episodeIDTagNames},
+	} {
+		if value := lookupTag(meta.Format.Tags, field.names...); value != "" {
+			res = append(res, driver.MediaMeta{
+				Key:   field.key,
+				Value: value[0:min(len(value), 255)],
+			})
+		}
+	}
+
 	for i := 0; i < len(res); i++ {
 		res[i].Type = driver.MetaTypeStreamMedia
 	}
 
 	return res
+}
+
+// lookupTag returns the first non-empty value among the given tag names,
+// in order of preference, ignoring the case of tag names.
+func lookupTag(tags map[string]string, names ...string) string {
+	for _, name := range names {
+		if value := strings.TrimSpace(tags[name]); value != "" {
+			return value
+		}
+	}
+
+	for _, name := range names {
+		for key, value := range tags {
+			if strings.EqualFold(key, name) {
+				if value = strings.TrimSpace(value); value != "" {
+					return value
+				}
+			}
+		}
+	}
+
+	return ""
 }
